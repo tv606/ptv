@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>M3U Player</title>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mpegts.js@1/dist/mpegts.js"></script>
+<style>
+:root{
+  --bg:#0b0d12; --panel:#12151c; --panel2:#181c25; --line:#232836;
+  --text:#e8ebf2; --muted:#8a93a6; --accent:#4f8cff; --accent2:#3a6fd8;
+  --ok:#2fbf71; --warn:#f0a020; --err:#ef4f5f; --star:#ffc53d;
+  --r:12px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.app{display:flex;flex-direction:column;min-height:100dvh}
+
+/* Header */
+.top{display:flex;align-items:center;gap:10px;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));border-bottom:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:.2px}
+.brand .dot{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--accent),#9b5cff);display:grid;place-items:center;font-size:13px}
+.spacer{flex:1}
+.badge{font-size:11px;padding:3px 8px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.badge.on{color:var(--ok);border-color:#1f5a3c}
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:8px 12px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{border-color:#34405a}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:var(--accent2)}
+.btn.icon{padding:8px 10px}
+.btn.sm{padding:5px 9px;font-size:13px}
+.btn.danger{color:var(--err)}
+
+/* Stage / player */
+.stage{position:sticky;top:0;z-index:5;background:var(--bg)}
+.player{position:relative;background:#000;aspect-ratio:16/9;width:100%;overflow:hidden}
+.player video{width:100%;height:100%;display:block;background:#000}
+.overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;text-align:center;padding:20px;background:rgba(0,0,0,.55);pointer-events:none}
+.overlay.show{display:flex}
+.overlay .msg{max-width:440px;color:#dfe3ec;font-size:14px}
+.overlay .msg b{display:block;font-size:16px;margin-bottom:4px;color:#fff}
+.overlay .actions{display:flex;gap:8px;pointer-events:auto}
+.spinner{width:38px;height:38px;border-radius:50%;border:3px solid rgba(255,255,255,.2);border-top-color:#fff;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.unmute{position:absolute;top:10px;left:10px;display:none;z-index:2}
+.unmute.show{display:inline-flex}
+
+.np{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+.np .logo{width:42px;height:42px;flex:0 0 42px}
+.np .info{flex:1;min-width:0}
+.np .title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.np .sub{font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden}
+.status{display:inline-flex;align-items:center;gap:5px}
+.status::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.status.live::before{background:var(--err);box-shadow:0 0 0 3px rgba(239,79,95,.25)}
+.status.loading::before{background:var(--warn)}
+.status.error::before{background:var(--err)}
+.np .ctrls{display:flex;gap:6px}
+
+/* Sidebar / list */
+.side{display:flex;flex-direction:column;min-width:0}
+.side-head{padding:12px 14px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line);background:var(--bg)}
+.row{display:flex;gap:8px;align-items:center}
+.select,.input{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;min-width:0;outline:none}
+.select:focus,.input:focus,textarea:focus{border-color:var(--accent)}
+.select{flex:1;appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:30px}
+.seg{display:flex;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:3px}
+.seg button{flex:1;border:0;background:transparent;padding:7px 6px;border-radius:8px;color:var(--muted);font-size:14px}
+.seg button.on{background:var(--accent);color:#fff}
+.search{position:relative;flex:1;display:flex}
+.search .input{flex:1;padding-left:34px}
+.search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);opacity:.55}
+.count{font-size:12px;color:var(--muted)}
+
+.list{list-style:none;margin:0;padding:6px 8px 20px;padding-bottom:max(20px,env(safe-area-inset-bottom))}
+.ch{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;cursor:pointer;user-select:none}
+.ch:hover{background:var(--panel)}
+.ch.active{background:#162238;outline:1px solid #26406b}
+.logo{width:40px;height:40px;flex:0 0 40px;border-radius:8px;background:#fff1;object-fit:contain;padding:3px}
+.ph{width:40px;height:40px;flex:0 0 40px;border-radius:8px;background:var(--panel2);display:grid;place-items:center;font-size:13px;font-weight:700;color:var(--muted);border:1px solid var(--line)}
+.ch .meta{flex:1;min-width:0}
+.ch .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .grp{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.star{border:0;background:transparent;color:#3a4256;font-size:20px;padding:6px 8px;line-height:1}
+.star.on{color:var(--star)}
+.empty{padding:40px 20px;text-align:center;color:var(--muted)}
+.empty h3{color:var(--text);margin:0 0 6px}
+.empty .btn{margin-top:14px}
+#sentinel{height:1px}
+
+/* Modal */
+dialog{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:16px;padding:0;width:min(560px,calc(100vw - 20px));max-height:calc(100dvh - 30px)}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+.mhead{display:flex;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--panel);z-index:1}
+.mhead h2{margin:0;font-size:17px;flex:1}
+.mbody{padding:16px;display:flex;flex-direction:column;gap:18px}
+.sec h4{margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted)}
+.sec .stack{display:flex;flex-direction:column;gap:8px}
+textarea.input{min-height:90px;resize:vertical;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.pl{display:flex;align-items:center;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.pl.active{border-color:var(--accent)}
+.pl .meta{flex:1;min-width:0;cursor:pointer}
+.pl .name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl .sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hint{font-size:12px;color:var(--muted)}
+.hidden{display:none!important}
+
+.toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);background:#222a3a;border:1px solid #34405a;padding:10px 16px;border-radius:10px;opacity:0;transition:.25s;z-index:100;max-width:calc(100vw - 30px);pointer-events:none}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* Desktop */
+@media (min-width:900px){
+  .app{display:grid;grid-template-columns:380px 1fr;grid-template-rows:auto 1fr;height:100dvh;grid-template-areas:"top top" "side stage"}
+  .top{grid-area:top}
+  .side{grid-area:side;overflow-y:auto;border-right:1px solid var(--line)}
+  .side-head{position:sticky;top:0;z-index:2}
+  .stage{grid-area:stage;position:static;overflow-y:auto;padding:20px;display:flex;flex-direction:column;align-items:center}
+  .player,.np{width:100%;max-width:1200px}
+  .player{border-radius:var(--r) var(--r) 0 0}
+  .np{border:1px solid var(--line);border-top:0;border-radius:0 0 var(--r) var(--r)}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand"><div class="dot">▶</div><span>M3U Player</span></div>
+    <div class="spacer"></div>
+    <span id="proxyBadge" class="badge" title="Local proxy status">Proxy: off</span>
+    <button class="btn icon" id="openManage" aria-label="Playlists">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h13M3 12h13M3 18h9M19 15v6M16 18h6"/></svg>
+      <span class="lbl">Playlists</span>
+    </button>
+  </header>
+
+  <main class="stage">
+    <div class="player" id="player">
+      <video id="video" playsinline controls preload="none"></video>
+      <button class="btn sm unmute" id="unmute">🔇 Tap to unmute</button>
+      <div class="overlay" id="overlay">
+        <div class="spinner hidden" id="spin"></div>
+        <div class="msg" id="ovMsg"></div>
+        <div class="actions" id="ovActions"></div>
+      </div>
+    </div>
+    <div class="np" id="np">
+      <div class="ph logo" id="npLogo">TV</div>
+      <div class="info">
+        <div class="title" id="npTitle">No channel selected</div>
+        <div class="sub"><span class="status" id="npStatus">Idle</span><span id="npGroup"></span></div>
+      </div>
+      <div class="ctrls">
+        <button class="star" id="npFav" aria-label="Favorite" disabled>★</button>
+        <button class="btn icon" id="prevBtn" aria-label="Previous channel">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <button class="btn icon" id="nextBtn" aria-label="Next channel">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <aside class="side">
+    <div class="side-head">
+      <div class="row">
+        <select class="select" id="plSelect" aria-label="Playlist"></select>
+      </div>
+      <div class="seg" id="views">
+        <button data-v="all" class="on">All</button>
+        <button data-v="favs">★ Favorites</button>
+        <button data-v="recent">Recent</button>
+      </div>
+      <div class="row" id="groupRow">
+        <select class="select" id="groupSelect" aria-label="Group"></select>
+      </div>
+      <div class="row">
+        <label class="search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+          <input class="input" id="search" type="search" placeholder="Search channels…" autocomplete="off">
+        </label>
+      </div>
+      <div class="count" id="count"></div>
+    </div>
+    <ul class="list" id="list"></ul>
+    <div id="sentinel"></div>
+  </aside>
+</div>
+
+<dialog id="manage">
+  <div class="mhead">
+    <h2>Playlists</h2>
+    <button class="btn icon" id="closeManage" aria-label="Close">✕</button>
+  </div>
+  <div class="mbody">
+    <div class="sec">
+      <h4>Add from URL</h4>
+      <div class="stack">
+        <input class="input" id="addName" placeholder="Name (optional)">
+        <div class="row">
+          <input class="input" id="addUrl" type="url" placeholder="https://example.com/playlist.m3u" style="flex:1">
+          <button class="btn primary" id="addUrlBtn">Add</button>
+        </div>
+        <div class="row" style="flex-wrap:wrap">
+          <button class="btn sm" id="myListBtn">Add test list (umit.m3u)</button>
+          <button class="btn sm" id="sampleBtn">Try a public list (iptv-org · Turkey)</button>
+        </div>
+      </div>
+    </div>
+    <div class="sec">
+      <h4>Upload file</h4>
+      <div class="row">
+        <label class="btn" style="flex:1;justify-content:center">
+          📁 Choose .m3u / .m3u8 file
+          <input type="file" id="addFile" accept=".m3u,.m3u8,audio/x-mpegurl,application/x-mpegurl,text/plain" class="hidden">
+        </label>
+      </div>
+    </div>
+    <div class="sec">
+      <h4>Paste playlist</h4>
+      <div class="stack">
+        <textarea class="input" id="addText" placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-logo=&quot;…&quot; group-title=&quot;News&quot;,Channel name&#10;http://…/stream.m3u8"></textarea>
+        <button class="btn" id="addTextBtn">Add pasted playlist</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h4>Your playlists</h4>
+      <div class="stack" id="plList"></div>
+    </div>
+    <div class="sec">
+      <h4>Settings</h4>
+      <div class="stack">
+        <div class="row">
+          <span style="flex:1">Stream proxy</span>
+          <select class="select" id="proxyMode" style="flex:0 0 150px">
+            <option value="auto">Auto</option>
+            <option value="on">Always</option>
+            <option value="off">Never</option>
+          </select>
+        </div>
+        <div class="hint" id="proxyHint"></div>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const initials = n => (String(n || '?').replace(/[^\p{L}\p{N} ]/gu, '').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('') || '?').toUpperCase();
+const ls = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+}
+const fmt = n => n.toLocaleString('en-US');
+
+/* ---------- IndexedDB (playlists can be large) ---------- */
+const DB = {
+  db: null, mem: new Map(),
+  open() {
+    return new Promise(res => {
+      try {
+        const r = indexedDB.open('m3uplayer', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('playlists', { keyPath: 'id' });
+        r.onsuccess = () => { this.db = r.result; res(); };
+        r.onerror = () => res();
+      } catch { res(); }
+    });
+  },
+  req(mode, fn) {
+    if (!this.db) return Promise.resolve(fn(null));
+    return new Promise((res, rej) => {
+      const r = fn(this.db.transaction('playlists', mode).objectStore('playlists'));
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  },
+  all() { return this.db ? this.req('readonly', s => s.getAll()) : Promise.resolve([...this.mem.values()]); },
+  put(p) { if (!this.db) { this.mem.set(p.id, p); return Promise.resolve(); } return this.req('readwrite', s => s.put(p)); },
+  del(id) { if (!this.db) { this.mem.delete(id); return Promise.resolve(); } return this.req('readwrite', s => s.delete(id)); }
+};
+
+/* ---------- M3U parser ---------- */
+function parseM3U(text) {
+  const lines = text.replace(/^﻿/, '').split(/\r?\n/);
+  const out = [];
+  const attrRe = /([\w-]+)="([^"]*)"/g;
+  let cur = null, grp = '';
+  for (let raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (line.startsWith('#EXTINF')) {
+      const info = line.slice(line.indexOf(':') + 1);
+      const attrs = {};
+      for (const m of info.matchAll(attrRe)) attrs[m[1].toLowerCase()] = m[2];
+      const rest = info.replace(attrRe, '');
+      const ci = rest.indexOf(',');
+      cur = {
+        name: (ci >= 0 ? rest.slice(ci + 1) : '').trim() || attrs['tvg-name'] || '',
+        logo: attrs['tvg-logo'] || attrs['logo'] || '',
+        group: attrs['group-title'] || '',
+        tvgId: attrs['tvg-id'] || '',
+        ua: attrs['user-agent'] || attrs['http-user-agent'] || '',
+        ref: attrs['referrer'] || attrs['http-referrer'] || ''
+      };
+    } else if (line.startsWith('#EXTGRP:')) {
+      grp = line.slice(8).trim();
+      if (cur && !cur.group) cur.group = grp;
+    } else if (line.startsWith('#EXTVLCOPT:')) {
+      const opt = line.slice(11);
+      cur = cur || { name: '', logo: '', group: '', tvgId: '', ua: '', ref: '' };
+      const [k, ...v] = opt.split('='); const val = v.join('=').trim();
+      if (/http-user-agent/i.test(k)) cur.ua = val;
+      if (/http-referr?er/i.test(k)) cur.ref = val;
+    } else if (line.startsWith('#')) {
+      continue;
+    } else {
+      const c = cur || { name: '', logo: '', group: grp, tvgId: '', ua: '', ref: '' };
+      c.url = line;
+      if (!c.name) { try { c.name = decodeURIComponent(line.split('?')[0].split('/').pop()) || line; } catch { c.name = line; } }
+      if (!c.group) c.group = grp || 'Uncategorized';
+      c.lower = c.name.toLowerCase();
+      out.push(c);
+      cur = null;
+    }
+  }
+  return out;
+}
+
+/* ---------- state ---------- */
+const state = {
+  playlists: [], activeId: ls.get('activeId', null), channels: [],
+  view: 'all', group: '', query: '', filtered: [], rendered: 0,
+  current: null, proxy: false, proxyMode: ls.get('proxyMode', 'auto')
+};
+let favs = ls.get('favs', {});        // url -> channel
+let recents = ls.get('recents', []);  // [channel]
+const slim = c => ({ name: c.name, url: c.url, logo: c.logo, group: c.group, ua: c.ua || '', ref: c.ref || '' });
+
+/* ---------- proxy ---------- */
+async function detectProxy() {
+  if (location.protocol === 'file:') return false;
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 2000);
+    const r = await fetch('/ping', { signal: ctl.signal, cache: 'no-store' });
+    clearTimeout(t);
+    return r.ok && (await r.text()).trim() === 'ok';
+  } catch { return false; }
+}
+function proxify(url, ch) {
+  let u = location.origin + '/proxy?url=' + encodeURIComponent(url);
+  if (ch && ch.ua) u += '&ua=' + encodeURIComponent(ch.ua);
+  if (ch && ch.ref) u += '&ref=' + encodeURIComponent(ch.ref);
+  return u;
+}
+const isMixed = url => location.protocol === 'https:' && /^http:/i.test(url);
+function updateProxyUI() {
+  const b = $('#proxyBadge');
+  const active = state.proxy && state.proxyMode !== 'off';
+  b.textContent = active ? 'Proxy: on' : 'Proxy: off';
+  b.classList.toggle('on', active);
+  b.classList.toggle('hidden', !state.proxy);
+  $('#proxyMode').value = state.proxyMode;
+  $('#proxyHint').textContent = state.proxy
+    ? 'Local server detected. Auto tries the direct stream first and falls back to the proxy if it fails.'
+    : 'No local server detected (normal on a phone). HTTPS streams play directly; HTTP streams need the local server (server.py) on a computer.';
+}
+
+/* ---------- fetch playlist text ---------- */
+async function fetchText(url) {
+  const tries = [];
+  if (!(state.proxy && state.proxyMode === 'on') && !isMixed(url)) tries.push(url);
+  if (state.proxy && state.proxyMode !== 'off') tries.push(proxify(url));
+  if (!tries.length) tries.push(url);
+  let lastErr;
+  for (const u of tries) {
+    try {
+      const r = await fetch(u, { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.text();
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error((lastErr && lastErr.message) || 'Network error' + (state.proxy ? '' : ' (try running server.py)'));
+}
+
+/* ---------- playlists ---------- */
+async function loadPlaylists() {
+  state.playlists = (await DB.all()).sort((a, b) => a.added - b.added);
+  if (!state.playlists.find(p => p.id === state.activeId)) state.activeId = state.playlists[0]?.id || null;
+  renderPlSelect(); renderPlManage();
+  await activate(state.activeId);
+}
+async function addPlaylist({ name, url, text }) {
+  if (url && !text) text = await fetchText(url);
+  const count = parseM3U(text).length;
+  if (!count) throw new Error('No channels found in this playlist');
+  const p = { id: 'p' + Date.now().toString(36), name: name || 'Playlist', url: url || '', text, count, added: Date.now() };
+  await DB.put(p);
+  state.playlists.push(p);
+  renderPlSelect(); renderPlManage();
+  await activate(p.id);
+  toast(`Added “${p.name}” · ${fmt(count)} channels`);
+  return p;
+}
+async function refreshPlaylist(id) {
+  const p = state.playlists.find(x => x.id === id); if (!p || !p.url) return;
+  toast('Refreshing…');
+  try {
+    const text = await fetchText(p.url);
+    const count = parseM3U(text).length;
+    if (!count) throw new Error('No channels found');
+    Object.assign(p, { text, count }); await DB.put(p);
+    renderPlManage(); renderPlSelect();
+    if (state.activeId === id) await activate(id);
+    toast(`Updated · ${fmt(count)} channels`);
+  } catch (e) { toast('Refresh failed: ' + e.message); }
+}
+async function deletePlaylist(id) {
+  const p = state.playlists.find(x => x.id === id); if (!p) return;
+  if (!confirmDelete(p)) return;
+  await DB.del(id);
+  state.playlists = state.playlists.filter(x => x.id !== id);
+  if (state.activeId === id) state.activeId = state.playlists[0]?.id || null;
+  renderPlSelect(); renderPlManage();
+  await activate(state.activeId);
+}
+// inline two-tap confirm (avoids blocking browser dialogs)
+const pendingDel = new Set();
+function confirmDelete(p) {
+  if (pendingDel.has(p.id)) { pendingDel.delete(p.id); return true; }
+  pendingDel.add(p.id); renderPlManage();
+  setTimeout(() => { if (pendingDel.delete(p.id)) renderPlManage(); }, 3000);
+  return false;
+}
+async function activate(id) {
+  state.activeId = id; ls.set('activeId', id);
+  const p = state.playlists.find(x => x.id === id);
+  state.channels = p ? parseM3U(p.text) : [];
+  $('#plSelect').value = id || '';
+  state.group = '';
+  renderGroups(); applyFilter();
+  renderPlManage();
+}
+function renderPlSelect() {
+  const s = $('#plSelect');
+  s.innerHTML = state.playlists.length
+    ? state.playlists.map(p => `<option value="${p.id}">${esc(p.name)} (${fmt(p.count)})</option>`).join('')
+    : '<option value="">No playlists yet</option>';
+  s.value = state.activeId || '';
+}
+function renderPlManage() {
+  const box = $('#plList');
+  if (!state.playlists.length) { box.innerHTML = '<div class="hint">No playlists yet. Add one above.</div>'; return; }
+  box.innerHTML = state.playlists.map(p => `
+    <div class="pl ${p.id === state.activeId ? 'active' : ''}" data-id="${p.id}">
+      <div class="meta" data-act="use">
+        <div class="name">${esc(p.name)}</div>
+        <div class="sub">${fmt(p.count)} channels${p.url ? ' · ' + esc(p.url) : ' · local'}</div>
+      </div>
+      ${p.url ? '<button class="btn sm" data-act="refresh" title="Refresh">↻</button>' : ''}
+      <button class="btn sm danger" data-act="del">${pendingDel.has(p.id) ? 'Sure?' : 'Delete'}</button>
+    </div>`).join('');
+}
+
+/* ---------- groups / filter / list ---------- */
+function renderGroups() {
+  const counts = new Map();
+  for (const c of state.channels) counts.set(c.group, (counts.get(c.group) || 0) + 1);
+  const s = $('#groupSelect');
+  s.innerHTML = `<option value="">All groups (${fmt(state.channels.length)})</option>` +
+    [...counts].map(([g, n]) => `<option value="${esc(g)}">${esc(g)} (${fmt(n)})</option>`).join('');
+  s.value = state.group;
+}
+function applyFilter() {
+  let list = state.view === 'all' ? state.channels : state.view === 'favs' ? Object.values(favs) : recents;
+  if (state.view === 'all' && state.group) list = list.filter(c => c.group === state.group);
+  const q = state.query.trim().toLowerCase();
+  if (q) list = list.filter(c => (c.lower || c.name.toLowerCase()).includes(q));
+  state.filtered = list;
+  $('#groupRow').classList.toggle('hidden', state.view !== 'all');
+  $('#count').textContent = `${fmt(list.length)} channel${list.length === 1 ? '' : 's'}`;
+  renderList();
+}
+const PAGE = 150;
+const listEl = $('#list');
+function renderList() {
+  listEl.innerHTML = ''; state.rendered = 0;
+  if (!state.filtered.length) {
+    listEl.innerHTML = emptyHTML();
+    const b = listEl.querySelector('[data-act=open]'); if (b) b.onclick = openManage;
+    return;
+  }
+  renderMore();
+}
+function emptyHTML() {
+  if (!state.playlists.length && state.view === 'all')
+    return `<li class="empty"><h3>No playlist loaded</h3>Add an M3U playlist from a URL, a file, or by pasting it.<br><button class="btn primary" data-act="open">Add playlist</button></li>`;
+  if (state.view === 'favs' && !state.query) return `<li class="empty"><h3>No favorites yet</h3>Tap ★ on any channel to add it here.</li>`;
+  if (state.view === 'recent' && !state.query) return `<li class="empty"><h3>Nothing watched yet</h3>Channels you watch will show up here.</li>`;
+  return `<li class="empty">No channels match.</li>`;
+}
+function itemHTML(c, i) {
+  const active = state.current && state.current.url === c.url;
+  const logo = c.logo ? `<img class="logo" src="${esc(c.logo)}" loading="lazy" alt="" referrerpolicy="no-referrer" data-n="${esc(initials(c.name))}">` : `<div class="ph">${esc(initials(c.name))}</div>`;
+  return `<li class="ch${active ? ' active' : ''}" data-i="${i}">${logo}<div class="meta"><div class="name">${esc(c.name)}</div><div class="grp">${esc(c.group || '')}</div></div><button class="star${favs[c.url] ? ' on' : ''}" data-act="fav" aria-label="Favorite">★</button></li>`;
+}
+function renderMore() {
+  const end = Math.min(state.rendered + PAGE, state.filtered.length);
+  let html = '';
+  for (let i = state.rendered; i < end; i++) html += itemHTML(state.filtered[i], i);
+  listEl.insertAdjacentHTML('beforeend', html);
+  state.rendered = end;
+  requestAnimationFrame(fillViewport);
+}
+function fillViewport() {
+  if (state.rendered >= state.filtered.length) return;
+  if ($('#sentinel').getBoundingClientRect().top < innerHeight + 600) renderMore();
+}
+new IntersectionObserver(es => { if (es[0].isIntersecting) fillViewport(); }, { rootMargin: '600px' }).observe($('#sentinel'));
+// broken logos -> initials placeholder
+listEl.addEventListener('error', e => {
+  const img = e.target;
+  if (img.tagName === 'IMG') { const d = document.createElement('div'); d.className = 'ph'; d.textContent = img.dataset.n || '?'; img.replaceWith(d); }
+}, true);
+listEl.addEventListener('click', e => {
+  const li = e.target.closest('.ch'); if (!li) return;
+  const c = state.filtered[+li.dataset.i]; if (!c) return;
+  if (e.target.closest('[data-act=fav]')) { toggleFav(c); return; }
+  play(c);
+});
+
+function toggleFav(c) {
+  if (favs[c.url]) delete favs[c.url]; else favs[c.url] = slim(c);
+  ls.set('favs', favs);
+  if (state.view === 'favs') applyFilter();
+  else listEl.querySelectorAll('.ch').forEach(li => {
+    const x = state.filtered[+li.dataset.i];
+    if (x && x.url === c.url) li.querySelector('.star').classList.toggle('on', !!favs[c.url]);
+  });
+  updateNP();
+}
+function markActive() {
+  listEl.querySelectorAll('.ch.active').forEach(li => li.classList.remove('active'));
+  if (!state.current) return;
+  listEl.querySelectorAll('.ch').forEach(li => {
+    const x = state.filtered[+li.dataset.i];
+    if (x && x.url === state.current.url) li.classList.add('active');
+  });
+}
+
+/* ---------- player ---------- */
+const video = $('#video');
+let hls = null, mpg = null, token = 0, timer = null;
+
+function destroyEngines() {
+  clearTimeout(timer);
+  if (hls) { try { hls.destroy(); } catch {} hls = null; }
+  if (mpg) { try { mpg.pause(); mpg.unload(); mpg.detachMediaElement(); mpg.destroy(); } catch {} mpg = null; }
+  video.onplaying = video.onerror = null;
+  video.removeAttribute('src');
+  try { video.load(); } catch {}
+}
+const hlsOK = () => !!(window.Hls && Hls.isSupported());
+const nativeHLS = () => !!video.canPlayType('application/vnd.apple.mpegurl');
+const mpegtsOK = () => { try { return !!(window.mpegts && mpegts.getFeatureList().mseLivePlayback); } catch { return false; } };
+
+// iPhone/iPad: Safari plays HLS natively and without CORS, so try that first
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function enginesFor(url) {
+  const p = url.split(/[?#]/)[0].toLowerCase();
+  let list;
+  if (/\.m3u8?$/.test(p)) list = isIOS ? ['native', 'hls'] : ['hls', 'native'];
+  else if (/\.ts$/.test(p)) list = isIOS ? ['native', 'mpegts', 'hls'] : ['mpegts', 'hls', 'native'];
+  else if (/\.flv$/.test(p)) list = ['flv', 'native'];
+  else if (/\.(mp4|m4v|webm|mkv|mov|mp3|aac|m4a|ogg|opus)$/.test(p)) list = ['native'];
+  else list = isIOS ? ['native', 'hls', 'mpegts'] : ['hls', 'mpegts', 'native'];
+  return list.filter(e =>
+    e === 'hls' ? (hlsOK() || nativeHLS()) :
+    (e === 'mpegts' || e === 'flv') ? mpegtsOK() : true);
+}
+function sourcesFor(c) {
+  const out = [];
+  const canProxy = state.proxy && state.proxyMode !== 'off';
+  const px = canProxy ? proxify(c.url, c) : null;
+  const preferProxy = canProxy && (state.proxyMode === 'on' || isMixed(c.url) || c.ua || c.ref);
+  if (preferProxy) { out.push({ src: px, proxied: true }); if (state.proxyMode !== 'on' && !isMixed(c.url)) out.push({ src: c.url, proxied: false }); }
+  else { out.push({ src: c.url, proxied: false }); if (px) out.push({ src: px, proxied: true }); }
+  return out;
+}
+
+function play(c) {
+  state.current = c;
+  ls.set('lastUrl', c.url);
+  recents = [slim(c), ...recents.filter(r => r.url !== c.url)].slice(0, 40);
+  ls.set('recents', recents);
+  if (state.view === 'recent' && !state.query) applyFilter();
+  markActive(); updateNP();
+
+  const my = ++token;
+  const attempts = [];
+  for (const s of sourcesFor(c)) for (const e of enginesFor(c.url)) attempts.push({ ...s, engine: e });
+  showLoading(`Loading ${c.name}…`);
+  setStatus('loading', 'Connecting…');
+  tryAttempt(attempts, 0, my);
+}
+
+function tryAttempt(attempts, i, my) {
+  if (my !== token) return;
+  if (i >= attempts.length) { destroyEngines(); failAll(); return; }
+  destroyEngines();
+  const a = attempts[i];
+  let started = false, done = false, recovered = false;
+
+  const fail = why => {
+    if (my !== token) return;
+    if (started) { interrupted(why); return; }
+    if (done) return; done = true;
+    console.warn('[player] attempt failed', a.engine, a.proxied ? '(proxy)' : '(direct)', why);
+    tryAttempt(attempts, i + 1, my);
+  };
+  timer = setTimeout(() => fail('timeout'), 15000);
+  video.onplaying = () => {
+    if (my !== token) return;
+    started = true; done = true; clearTimeout(timer);
+    hideOverlay();
+    setStatus('live', a.proxied ? 'Live · via proxy' : 'Live');
+  };
+  video.onerror = () => fail('media error ' + (video.error && video.error.code));
+
+  try {
+    if (a.engine === 'hls' && hlsOK()) {
+      hls = new Hls({ enableWorker: true, manifestLoadingMaxRetry: 1, levelLoadingMaxRetry: 2, fragLoadingMaxRetry: 3, backBufferLength: 30 });
+      hls.on(Hls.Events.ERROR, (_, d) => {
+        if (!d.fatal) return;
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR && !recovered) { recovered = true; hls.recoverMediaError(); return; }
+        fail('hls ' + d.details);
+      });
+      hls.on(Hls.Events.MANIFEST_PARSED, () => startPlayback());
+      hls.loadSource(a.src);
+      hls.attachMedia(video);
+    } else if (a.engine === 'mpegts' || a.engine === 'flv') {
+      mpg = mpegts.createPlayer({ type: a.engine === 'flv' ? 'flv' : 'mpegts', isLive: true, url: a.src },
+        { enableWorker: true, liveBufferLatencyChasing: true, lazyLoad: false, enableStashBuffer: true });
+      mpg.on(mpegts.Events.ERROR, (t, d) => fail('mpegts ' + t + ' ' + d));
+      mpg.attachMediaElement(video);
+      mpg.load();
+      startPlayback();
+    } else { // native (also Safari HLS)
+      video.src = a.src;
+      startPlayback();
+    }
+  } catch (e) { fail(e.message); }
+}
+
+function startPlayback() {
+  const p = video.play();
+  if (p && p.catch) p.catch(err => {
+    if (err && err.name === 'NotAllowedError') {
+      video.muted = true;
+      video.play().then(() => $('#unmute').classList.add('show')).catch(() => {});
+    }
+  });
+}
+$('#unmute').onclick = () => { video.muted = false; $('#unmute').classList.remove('show'); };
+video.addEventListener('volumechange', () => { if (!video.muted) $('#unmute').classList.remove('show'); });
+video.addEventListener('waiting', () => { if (state.current && $('#npStatus').classList.contains('live')) setStatus('loading', 'Buffering…'); });
+video.addEventListener('playing', () => { if ($('#npStatus').textContent === 'Buffering…') setStatus('live', 'Live'); });
+
+function failAll() {
+  const c = state.current;
+  let hint = 'The stream may be offline, geo-blocked, or in a format your browser cannot play.';
+  if (!state.proxy) {
+    hint = isMixed(c.url)
+      ? 'This is an HTTP (not HTTPS) stream. Browsers block those on secure websites. It will play in an IPTV app, or through the local server (server.py).'
+      : 'The stream may be offline, or its server may block browser playback.';
+  }
+  setStatus('error', 'Unavailable');
+  showMessage(`<b>Couldn't play this channel</b>${esc(hint)}`, [['Retry', () => play(c)], ['Next', () => step(1)]]);
+}
+function interrupted(why) {
+  console.warn('[player] interrupted', why);
+  const c = state.current;
+  setStatus('error', 'Interrupted');
+  showMessage('<b>Stream interrupted</b>The connection was lost.', [['Reconnect', () => play(c)]]);
+}
+
+/* ---------- overlay / now playing ---------- */
+function showLoading(text) {
+  $('#overlay').classList.add('show'); $('#spin').classList.remove('hidden');
+  $('#ovMsg').textContent = text; $('#ovActions').innerHTML = '';
+}
+function showMessage(html, actions = []) {
+  $('#overlay').classList.add('show'); $('#spin').classList.add('hidden');
+  $('#ovMsg').innerHTML = html;
+  const box = $('#ovActions'); box.innerHTML = '';
+  actions.forEach(([label, fn], k) => {
+    const b = document.createElement('button');
+    b.className = 'btn sm' + (k === 0 ? ' primary' : ''); b.textContent = label; b.onclick = fn;
+    box.appendChild(b);
+  });
+}
+function hideOverlay() { $('#overlay').classList.remove('show'); }
+function setStatus(kind, text) { const s = $('#npStatus'); s.className = 'status ' + kind; s.textContent = text; }
+function updateNP() {
+  const c = state.current;
+  $('#npTitle').textContent = c ? c.name : 'No channel selected';
+  $('#npGroup').textContent = c && c.group ? '· ' + c.group : '';
+  const logoBox = $('#npLogo');
+  const fresh = document.createElement(c && c.logo ? 'img' : 'div');
+  fresh.id = 'npLogo';
+  if (c && c.logo) {
+    fresh.className = 'logo'; fresh.src = c.logo; fresh.alt = ''; fresh.referrerPolicy = 'no-referrer';
+    fresh.onerror = () => { const d = document.createElement('div'); d.id = 'npLogo'; d.className = 'ph logo'; d.textContent = initials(c.name); fresh.replaceWith(d); };
+  } else { fresh.className = 'ph logo'; fresh.textContent = c ? initials(c.name) : 'TV'; }
+  logoBox.replaceWith(fresh);
+  const f = $('#npFav'); f.disabled = !c; f.classList.toggle('on', !!(c && favs[c.url]));
+}
+function step(dir) {
+  const L = state.filtered; if (!L.length) return;
+  let i = state.current ? L.findIndex(x => x.url === state.current.url) : -1;
+  i = i < 0 ? 0 : (i + dir + L.length) % L.length;
+  while (state.rendered <= i && state.rendered < L.length) renderMore();
+  play(L[i]);
+  const li = listEl.querySelector(`.ch[data-i="${i}"]`);
+  if (li && matchMedia('(min-width:900px)').matches) li.scrollIntoView({ block: 'nearest' });
+}
+
+/* ---------- UI wiring ---------- */
+$('#prevBtn').onclick = () => step(-1);
+$('#nextBtn').onclick = () => step(1);
+$('#npFav').onclick = () => state.current && toggleFav(state.current);
+$('#plSelect').onchange = e => activate(e.target.value);
+$('#groupSelect').onchange = e => { state.group = e.target.value; applyFilter(); };
+let qt; $('#search').oninput = e => { clearTimeout(qt); qt = setTimeout(() => { state.query = e.target.value; applyFilter(); }, 150); };
+$('#views').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  state.view = b.dataset.v;
+  $('#views').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  applyFilter();
+};
+document.addEventListener('keydown', e => {
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || $('#manage').open) return;
+  if (e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); step(1); }
+  else if (e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); step(-1); }
+  else if (e.key === 'f') { const p = $('#player'); document.fullscreenElement ? document.exitFullscreen() : (p.requestFullscreen ? p.requestFullscreen() : video.webkitEnterFullscreen && video.webkitEnterFullscreen()); }
+  else if (e.key === 'm') video.muted = !video.muted;
+});
+
+const dlg = $('#manage');
+function openManage() { renderPlManage(); updateProxyUI(); dlg.showModal(); }
+$('#openManage').onclick = openManage;
+$('#closeManage').onclick = () => dlg.close();
+dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+
+async function busy(btn, fn) {
+  const old = btn.textContent; btn.disabled = true; btn.textContent = 'Loading…';
+  try { await fn(); dlg.close(); }
+  catch (e) { toast('Error: ' + e.message); }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
+function nameFromUrl(u) {
+  try { const x = new URL(u); const f = x.pathname.split('/').pop().replace(/\.(m3u8?|php)$/i, ''); return f && f !== 'get' ? f : x.hostname; } catch { return 'Playlist'; }
+}
+$('#addUrlBtn').onclick = e => {
+  const url = $('#addUrl').value.trim();
+  if (!/^https?:\/\//i.test(url)) { toast('Enter a valid http(s) URL'); return; }
+  busy(e.currentTarget, async () => {
+    await addPlaylist({ name: $('#addName').value.trim() || nameFromUrl(url), url });
+    $('#addUrl').value = ''; $('#addName').value = '';
+  });
+};
+$('#sampleBtn').onclick = e => busy(e.currentTarget, () =>
+  addPlaylist({ name: 'iptv-org · Turkey', url: 'https://iptv-org.github.io/iptv/countries/tr.m3u' }));
+$('#myListBtn').onclick = e => busy(e.currentTarget, () =>
+  addPlaylist({ name: 'umit', url: 'https://gist.githubusercontent.com/ukusgul-a11y/daa167880fc0133fe325f7e6096aac82/raw/e68c370b0ee073ea79a17cbaac2e80ebd1c48cc2/umit.m3u' }));
+$('#addFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const text = await f.text();
+    await addPlaylist({ name: $('#addName').value.trim() || f.name.replace(/\.m3u8?$/i, ''), text });
+    $('#addName').value = ''; dlg.close();
+  } catch (err) { toast('Error: ' + err.message); }
+  e.target.value = '';
+};
+$('#addTextBtn').onclick = e => {
+  const text = $('#addText').value; if (!text.trim()) { toast('Paste a playlist first'); return; }
+  busy(e.currentTarget, async () => {
+    await addPlaylist({ name: $('#addName').value.trim() || 'Pasted playlist', text });
+    $('#addText').value = ''; $('#addName').value = '';
+  });
+};
+$('#plList').onclick = e => {
+  const row = e.target.closest('.pl'); if (!row) return;
+  const act = e.target.closest('[data-act]')?.dataset.act; const id = row.dataset.id;
+  if (act === 'use') { activate(id); dlg.close(); }
+  else if (act === 'refresh') refreshPlaylist(id);
+  else if (act === 'del') deletePlaylist(id);
+};
+$('#proxyMode').onchange = e => { state.proxyMode = e.target.value; ls.set('proxyMode', state.proxyMode); updateProxyUI(); };
+
+/* ---------- boot ---------- */
+(async () => {
+  updateNP();
+  const [ok] = await Promise.all([detectProxy(), DB.open()]);
+  state.proxy = ok; updateProxyUI();
+  await loadPlaylists();
+  const last = ls.get('lastUrl', null);
+  const c = last && (state.channels.find(x => x.url === last) || favs[last] || recents.find(x => x.url === last));
+  if (c) {
+    state.current = c; updateNP(); markActive(); setStatus('', 'Paused');
+    showMessage(`<b>${esc(c.name)}</b>Last watched channel`, [['▶ Play', () => play(c)]]);
+  } else if (!state.playlists.length) {
+    showMessage('<b>Welcome</b>Add an M3U playlist to start watching.', [['Add playlist', openManage]]);
+  }
+})();
+})();
+</script>
+</body>
+</html>
